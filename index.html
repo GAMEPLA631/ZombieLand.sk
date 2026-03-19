@@ -3,96 +3,157 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>ZombieLand | GAMEPLA631 Verejný Archív</title>
+    <title>ZombieLand | GAMEPLA631 Cloud Archív</title>
     <script src="https://cdn.tailwindcss.com"></script>
     
-    <!-- Gun.js Core -->
-    <script src="https://cdn.jsdelivr.net/npm/gun/gun.js"></script>
+    <!-- Firebase SDK -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-app.js";
+        import { getFirestore, collection, addDoc, onSnapshot, query, limit } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.1.0/firebase-auth.js";
+
+        // Konfigurácia - POUŽÍVA GLOBÁLNE PREMENNÉ PROSTREDIA
+        const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'zombieland-default';
+        const initialToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        let db, auth;
+
+        // Inicializácia služieb
+        try {
+            const app = initializeApp(firebaseConfig);
+            db = getFirestore(app);
+            auth = getAuth(app);
+        } catch (e) {
+            console.error("Firebase init error:", e);
+        }
+
+        // Globálna funkcia na ukladanie dát
+        window.saveToCloud = async (type, content) => {
+            // RULE 3: Musí byť prihlásený
+            if (!auth || !auth.currentUser) {
+                console.error("Auth nie je pripravené.");
+                throw new Error("Ešte nie ste pripojený k sieti.");
+            }
+
+            try {
+                // RULE 1: Striktná cesta pre verejné dáta
+                // Musí začínať /artifacts/{appId}/public/data/
+                const postsRef = collection(db, 'artifacts', appId, 'public', 'data', 'posts');
+                
+                await addDoc(postsRef, {
+                    type: type,
+                    data: content,
+                    timestamp: Date.now(),
+                    sender: "ADMIN_GAMEPLA631",
+                    uid: auth.currentUser.uid
+                });
+                console.log("Dáta úspešne uložené.");
+            } catch (e) {
+                console.error("Firestore Save Error:", e);
+                throw e;
+            }
+        };
+
+        // Inicializácia pripojenia
+        window.initCloudArchive = async () => {
+            const statusDot = document.getElementById('statusDot');
+            const statusText = document.getElementById('statusText');
+
+            try {
+                // RULE 3: Auth FIRST
+                if (initialToken) {
+                    await signInWithCustomToken(auth, initialToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+                
+                onAuthStateChanged(auth, (user) => {
+                    if (user) {
+                        statusDot.className = 'text-green-500';
+                        statusText.innerText = 'CLOUD: PRIPOJENÝ';
+                        startListening();
+                    }
+                });
+            } catch (error) {
+                console.error("Auth Error:", error);
+                statusText.innerText = 'CHYBA AUTH';
+            }
+        };
+
+        function startListening() {
+            if (!db || !auth.currentUser) return;
+
+            // RULE 1: Striktná cesta
+            const postsRef = collection(db, 'artifacts', appId, 'public', 'data', 'posts');
+            
+            // RULE 2: Žiadne orderBy (vyžaduje indexy), triedime v pamäti
+            onSnapshot(postsRef, (snapshot) => {
+                const grid = document.getElementById('publicGrid');
+                const docs = [];
+                
+                snapshot.forEach(doc => {
+                    docs.push({ id: doc.id, ...doc.data() });
+                });
+
+                // Triedenie v JavaScript pamäti
+                docs.sort((a, b) => b.timestamp - a.timestamp);
+
+                grid.innerHTML = ""; 
+                docs.forEach(data => {
+                    const card = document.createElement('div');
+                    card.className = "card-custom rounded-xl overflow-hidden flex flex-col group border-red-500/20";
+                    
+                    let mediaHTML = data.type === 'image' 
+                        ? `<img src="${data.data}" class="w-full h-64 object-cover" alt="Záznam">`
+                        : `<div class="aspect-video w-full"><iframe src="${data.data}" class="w-full h-full" frameborder="0" allowfullscreen></iframe></div>`;
+
+                    card.innerHTML = `
+                        <div class="relative">
+                            ${mediaHTML}
+                            <div class="absolute top-2 right-2 bg-red-600 text-white text-[8px] px-2 py-1 gaming-font rounded uppercase">Cloud overené</div>
+                        </div>
+                        <div class="p-5 flex justify-between items-center bg-zinc-950/80">
+                            <div class="flex flex-col">
+                                <span class="text-[9px] text-red-500 uppercase font-bold gaming-font italic tracking-widest">${data.sender}</span>
+                                <span class="text-[10px] text-gray-500 font-mono">${new Date(data.timestamp).toLocaleString('sk-SK')}</span>
+                            </div>
+                            <i class="fas fa-cloud text-blue-500 text-xs"></i>
+                        </div>
+                    `;
+                    grid.appendChild(card);
+                });
+            }, (err) => {
+                console.error("Firestore Permission Error:", err);
+                document.getElementById('statusText').innerText = 'CHYBA OPRÁVNENÍ (Skontroluj Rules)';
+            });
+        }
+    </script>
     
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Creepster&family=Orbitron:wght@400;700&family=Inter:wght@300;400;700&display=swap');
-
-        :root {
-            --zombie-green: #4ade80;
-            --blood-red: #ef4444;
-            --dark-bg: #050505;
-        }
-
-        body {
-            background-color: var(--dark-bg);
-            color: #e5e7eb;
-            font-family: 'Inter', sans-serif;
-            scroll-behavior: smooth;
-        }
-
+        :root { --zombie-green: #4ade80; --blood-red: #ef4444; --dark-bg: #050505; }
+        body { background-color: var(--dark-bg); color: #e5e7eb; font-family: 'Inter', sans-serif; scroll-behavior: smooth; }
         .zombie-font { font-family: 'Creepster', cursive; }
         .gaming-font { font-family: 'Orbitron', sans-serif; }
-
-        .hero-section {
-            background: linear-gradient(to bottom, rgba(0,0,0,0.8), var(--dark-bg)),
-                        url('https://images.unsplash.com/photo-1511512578047-dfb367046420?q=80&w=2070&auto=format&fit=crop');
-            background-size: cover;
-            background-position: center;
-        }
-
-        .card-custom {
-            background: rgba(15, 15, 15, 0.95);
-            border: 1px solid rgba(74, 222, 128, 0.1);
-            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-        }
-
-        .card-custom:hover {
-            border-color: var(--zombie-green);
-            box-shadow: 0 0 25px rgba(74, 222, 128, 0.1);
-            transform: translateY(-5px);
-        }
-
-        .input-style {
-            background: rgba(255, 255, 255, 0.03);
-            border: 1px solid rgba(255, 255, 255, 0.1);
-            color: white;
-            transition: border 0.3s;
-        }
-
-        .input-style:focus {
-            border-color: var(--zombie-green);
-            outline: none;
-        }
-
-        .admin-lock {
-            border: 1px dashed rgba(239, 68, 68, 0.3);
-            background: rgba(239, 68, 68, 0.05);
-        }
-
-        ::-webkit-scrollbar { width: 6px; }
-        ::-webkit-scrollbar-track { background: #050505; }
-        ::-webkit-scrollbar-thumb { background: #222; border-radius: 10px; }
-        ::-webkit-scrollbar-thumb:hover { background: var(--zombie-green); }
-
-        .network-status {
-            position: fixed;
-            bottom: 20px;
-            right: 20px;
-            z-index: 100;
-            font-size: 10px;
-            background: rgba(0,0,0,0.8);
-            padding: 5px 10px;
-            border-radius: 4px;
-            border: 1px solid rgba(255,255,255,0.1);
-        }
+        .hero-section { background: linear-gradient(to bottom, rgba(0,0,0,0.8), var(--dark-bg)), url('https://images.unsplash.com/photo-1511512578047-dfb367046420?q=80&w=2070&auto=format&fit=crop'); background-size: cover; background-position: center; }
+        .card-custom { background: rgba(15, 15, 15, 0.95); border: 1px solid rgba(74, 222, 128, 0.1); transition: all 0.3s ease; }
+        .card-custom:hover { border-color: var(--zombie-green); transform: translateY(-5px); }
+        .input-style { background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.1); color: white; }
+        .input-style:focus { border-color: var(--zombie-green); outline: none; }
+        .network-status { position: fixed; bottom: 20px; right: 20px; z-index: 100; font-size: 10px; background: rgba(0,0,0,0.8); padding: 5px 10px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.1); }
     </style>
 </head>
 <body>
 
-    <div class="network-status gaming-font" id="netStatus">
-        <span class="text-red-500" id="statusDot">●</span> <span id="statusText">Pripájanie k P2P sieti...</span>
+    <div class="network-status gaming-font">
+        <span class="text-red-500" id="statusDot">●</span> <span id="statusText">Pripájanie ku cloudu...</span>
     </div>
 
-    <!-- Navigácia -->
     <nav class="fixed w-full z-50 bg-black/90 backdrop-blur-lg border-b border-white/5 px-6 py-4 flex justify-between items-center">
         <div class="flex items-center gap-2">
-            <div class="w-8 h-8 bg-green-500 rounded flex items-center justify-center shadow-[0_0_15px_rgba(74, 222, 128, 0.5)]">
+            <div class="w-8 h-8 bg-green-500 rounded flex items-center justify-center">
                 <i class="fas fa-biohazard text-black text-lg"></i>
             </div>
             <span class="zombie-font text-2xl text-white tracking-widest ml-2">ZOMBIELAND</span>
@@ -103,82 +164,58 @@
         </div>
     </nav>
 
-    <!-- Hero Sekcia -->
     <section class="hero-section h-screen flex flex-col justify-center items-center text-center px-4">
-        <div class="gaming-font text-green-500 text-xs mb-4 tracking-[0.6em] animate-pulse uppercase">Gamepla631 Verejná Sieť</div>
-        <h1 class="zombie-font text-8xl md:text-9xl text-white mb-6 drop-shadow-[0_0_30px_rgba(0,0,0,1)] uppercase tracking-tighter">ZombieLand</h1>
-        <p class="max-w-2xl text-gray-400 text-lg mb-10 gaming-font leading-relaxed">
-            P2P decentralizovaný archív. Záznamy sa ukladajú priamo vo vašom prehliadači a synchronizujú cez globálnu sieť.
+        <div class="gaming-font text-green-500 text-xs mb-4 tracking-[0.6em] animate-pulse uppercase">Gamepla631 Cloud Storage</div>
+        <h1 class="zombie-font text-8xl md:text-9xl text-white mb-6 uppercase tracking-tighter">ZombieLand</h1>
+        <p class="max-w-2xl text-gray-400 text-lg mb-10 gaming-font leading-relaxed text-balance">
+            Bezpečný cloudový archív. Vaše záznamy sú teraz uložené v centrálnej databáze.
         </p>
-        <div class="flex gap-4">
-            <a href="#galeria" class="bg-white text-black gaming-font text-xs px-8 py-4 hover:bg-green-500 transition font-bold uppercase tracking-wider">Vstúpiť do archívu</a>
-        </div>
+        <a href="#galeria" class="bg-white text-black gaming-font text-xs px-8 py-4 hover:bg-green-500 transition font-bold uppercase tracking-wider">Prezerať záznamy</a>
     </section>
 
-    <!-- Admin Gate / Upload -->
     <section id="admin-gate" class="py-24 px-6 border-t border-white/5 bg-[#080808]">
         <div class="max-w-3xl mx-auto">
             <div id="authArea" class="card-custom p-10 rounded-2xl text-center">
                 <i class="fas fa-lock text-red-500 text-4xl mb-6"></i>
-                <h2 class="gaming-font text-xl text-white mb-6 uppercase tracking-widest">Autorizácia Administrátora</h2>
+                <h2 class="gaming-font text-xl text-white mb-6 uppercase tracking-widest">Admin Autorizácia</h2>
                 <div class="flex gap-2 max-w-xs mx-auto">
-                    <input type="password" id="adminPass" placeholder="Zadaj kód..." class="input-style w-full p-4 rounded-lg text-center">
-                    <button onclick="checkAdmin()" class="bg-red-600 px-6 rounded-lg hover:bg-red-500 transition"><i class="fas fa-arrow-right"></i></button>
+                    <input type="password" id="adminPass" placeholder="Kód..." class="input-style w-full p-4 rounded-lg text-center">
+                    <button onclick="checkAdmin()" class="bg-red-600 px-6 rounded-lg"><i class="fas fa-arrow-right"></i></button>
                 </div>
-                <p class="text-[10px] text-gray-600 mt-4 uppercase tracking-widest">Iba určený veliteľ môže zverejňovať záznamy</p>
             </div>
 
-            <div id="uploadArea" class="card-custom p-10 rounded-2xl hidden admin-lock relative">
-                <div class="absolute -top-3 left-6 bg-red-600 text-white text-[10px] px-3 py-1 gaming-font rounded uppercase">Admin Režim Aktívny</div>
-                <h2 class="gaming-font text-xl text-green-400 mb-8 flex items-center gap-3 uppercase tracking-tighter">
-                    <i class="fas fa-upload"></i> Publikovať do verejného kanála
-                </h2>
-                
+            <div id="uploadArea" class="card-custom p-10 rounded-2xl hidden relative border-red-500/30">
+                <h2 class="gaming-font text-xl text-green-400 mb-8 uppercase tracking-tighter"><i class="fas fa-cloud-upload-alt mr-2"></i> Nahrať do Cloudu</h2>
                 <div class="grid grid-cols-1 gap-6">
-                    <div>
-                        <label class="block text-[10px] uppercase tracking-widest text-gray-500 mb-2 font-bold">Zdroj signálu</label>
-                        <select id="mediaType" class="input-style w-full p-4 rounded-lg appearance-none cursor-pointer">
-                            <option value="image">Vizuálny dôkaz (Obrázok)</option>
-                            <option value="video">Satelitný odkaz (YouTube)</option>
-                        </select>
-                    </div>
+                    <select id="mediaType" class="input-style w-full p-4 rounded-lg appearance-none cursor-pointer">
+                        <option value="image">Obrázok (Vizuálny dôkaz)</option>
+                        <option value="video">YouTube (Video záznam)</option>
+                    </select>
 
                     <div id="imageInput">
-                        <label class="block text-[10px] uppercase tracking-widest text-gray-500 mb-2 font-bold font-mono text-amber-500 uppercase">Pozor: Obrázky ukladajte len ak sú nevyhnutné. Veľké súbory spomaľujú sieť.</label>
-                        <input type="file" id="fileField" accept="image/*" class="input-style w-full p-3 rounded-lg file:bg-red-600 file:border-none file:px-4 file:py-1 file:rounded-sm file:mr-4 file:text-white file:font-bold file:cursor-pointer file:uppercase file:text-[10px]">
+                        <input type="file" id="fileField" accept="image/*" class="input-style w-full p-3 rounded-lg file:bg-green-600 file:border-none file:text-black file:font-bold file:px-4 file:rounded-sm">
                     </div>
 
                     <div id="videoInput" class="hidden">
-                        <label class="block text-[10px] uppercase tracking-widest text-gray-500 mb-2 font-bold">YouTube URL</label>
-                        <input type="text" id="urlField" placeholder="https://www.youtube.com/watch?v=..." class="input-style w-full p-4 rounded-lg text-sm">
+                        <input type="text" id="urlField" placeholder="YouTube Link..." class="input-style w-full p-4 rounded-lg">
                     </div>
 
-                    <button onclick="saveToGun()" id="saveBtn" class="bg-green-600 hover:bg-green-700 text-black gaming-font py-5 rounded-lg transition-all shadow-lg active:scale-95 uppercase tracking-[0.2em] font-bold text-sm">
-                        Zverejniť pre všetkých
+                    <button onclick="handleSave()" id="saveBtn" class="bg-green-600 hover:bg-green-700 text-black gaming-font py-5 rounded-lg font-bold uppercase text-sm tracking-widest">
+                        Odoslať do databázy
                     </button>
-                    <p id="statusMsg" class="text-center text-[10px] uppercase tracking-widest text-gray-500 mt-2 font-bold"></p>
                 </div>
             </div>
         </div>
     </section>
 
-    <!-- Galéria -->
     <section id="galeria" class="py-24 px-6 bg-[#030303]">
         <div class="max-w-7xl mx-auto">
-            <div class="mb-16 border-l-4 border-green-500 pl-6">
-                <h2 class="zombie-font text-7xl text-white mb-2 uppercase tracking-tighter">Verejný Kanál</h2>
-                <p class="gaming-font text-gray-500 text-[10px] tracking-[0.4em] uppercase">P2P Globálna synchronizácia</p>
-            </div>
-            
+            <h2 class="zombie-font text-7xl text-white mb-12 uppercase tracking-tighter border-l-4 border-green-500 pl-6">Cloud Archív</h2>
             <div id="publicGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-                <!-- Obsah -->
+                <!-- Dynamický obsah -->
             </div>
         </div>
     </section>
-
-    <footer class="py-12 text-center border-t border-white/5 opacity-50 bg-black">
-        <p class="gaming-font text-[9px] tracking-[0.5em] text-gray-500 uppercase">GAMEPLA631 // PERSISTENT P2P ARCHIVE</p>
-    </footer>
 
     <script>
         const ADMIN_CODE = "admin123";
@@ -192,122 +229,55 @@
             }
         }
 
-        // --- FIX PRE GUN.JS ---
-        // Odstránili sme problematické importy radix/store, ktoré spôsobovali chybu 'dare is not a function'
-        // Gun.js má v základe podporu pre localStorage, ak je spustený v prehliadači.
-        
-        const gun = Gun({
-            peers: [
-                'https://gun-manhattan.herokuapp.com/gun',
-                'https://relay.peer.ooo/gun',
-                'https://gun-us.herokuapp.com/gun'
-            ]
-        });
-        
-        // Unikátny kľúč pre databázu
-        const db = gun.get('gamepla631_zombieland_p2p_v7');
-
-        // Sledovanie stavu pripojenia
-        gun.on('hi', peer => {
-            document.getElementById('statusDot').className = 'text-green-500';
-            document.getElementById('statusText').innerText = 'ONLINE: PRIPOJENÝ K SIETI';
+        document.getElementById('mediaType').addEventListener('change', (e) => {
+            document.getElementById('imageInput').classList.toggle('hidden', e.target.value === 'video');
+            document.getElementById('videoInput').classList.toggle('hidden', e.target.value === 'image');
         });
 
-        const typeSelect = document.getElementById('mediaType');
-        typeSelect.addEventListener('change', () => {
-            const isVid = typeSelect.value === 'video';
-            document.getElementById('imageInput').classList.toggle('hidden', isVid);
-            document.getElementById('videoInput').classList.toggle('hidden', !isVid);
-        });
-
-        async function saveToGun() {
-            const type = typeSelect.value;
+        async function handleSave() {
             const btn = document.getElementById('saveBtn');
-            const status = document.getElementById('statusMsg');
-            
+            const type = document.getElementById('mediaType').value;
+            btn.disabled = true;
+            btn.innerText = "NAHRÁVAM...";
+
             try {
                 let content = "";
-                
                 if (type === 'image') {
                     const file = document.getElementById('fileField').files[0];
-                    if (!file) throw new Error("Vyber obrázok!");
+                    if (!file) throw new Error("Chýba súbor!");
                     
-                    // Obrázky v Gun.js musia byť menšie kvôli limitom P2P siete
-                    content = await new Promise((resolve) => {
+                    // Kompresia/Kontrola veľkosti pre Firestore (limit 1MB)
+                    if (file.size > 800000) throw new Error("Obrázok je príliš veľký! (Max 800KB)");
+
+                    content = await new Promise(r => {
                         const reader = new FileReader();
-                        reader.onload = (e) => resolve(e.target.result);
+                        reader.onload = e => r(e.target.result);
                         reader.readAsDataURL(file);
                     });
                 } else {
-                    const url = document.getElementById('urlField').value;
-                    if (!url.includes('youtube.com') && !url.includes('youtu.be')) throw new Error("Neplatný YouTube link!");
-                    content = url.replace("watch?v=", "embed/").split("&")[0];
+                    const val = document.getElementById('urlField').value;
+                    if (!val) throw new Error("Chýba link!");
+                    content = val.includes('youtube.com') || val.includes('youtu.be') 
+                        ? val.replace("watch?v=", "embed/") 
+                        : val;
                 }
 
-                btn.innerText = "VYSIELAM DO SIETE...";
-                btn.disabled = true;
-
-                const timestamp = Date.now();
-                const entryId = 'log_' + timestamp;
-                
-                // Uloženie dát
-                db.get(entryId).put({
-                    type: type,
-                    data: content,
-                    timestamp: timestamp,
-                    sender: "ADMIN_GAMEPLA631"
-                });
-
-                status.innerText = "Signál bol odoslaný do siete.";
-                btn.innerText = "Zverejniť pre všetkých";
+                await window.saveToCloud(type, content);
+                btn.innerText = "HOTOVO!";
+                setTimeout(() => {
+                    btn.disabled = false;
+                    btn.innerText = "ODOSLAŤ DO DATABÁZY";
+                }, 2000);
+            } catch (e) {
+                alert(e.message);
                 btn.disabled = false;
-                document.getElementById('urlField').value = "";
-                document.getElementById('fileField').value = null;
-
-                setTimeout(() => { status.innerText = ""; }, 3000);
-
-            } catch (err) {
-                alert(err.message);
-                btn.disabled = false;
-                btn.innerText = "Skúsiť znova";
+                btn.innerText = "SKÚSIŤ ZNOVA";
             }
         }
 
-        function initApp() {
-            const grid = document.getElementById('publicGrid');
-            const entries = {};
-
-            // Načítanie a sledovanie zmien
-            db.map().on((data, id) => {
-                if (!data || !data.data || entries[id]) return;
-                entries[id] = true;
-
-                const card = document.createElement('div');
-                card.className = "card-custom rounded-xl overflow-hidden flex flex-col group border-red-500/20";
-                
-                let mediaHTML = data.type === 'image' 
-                    ? `<img src="${data.data}" class="w-full h-64 object-cover" onerror="this.src='https://via.placeholder.com/400x300?text=Chyba+nacitania'">`
-                    : `<div class="aspect-video w-full"><iframe src="${data.data}" class="w-full h-full" frameborder="0" allowfullscreen></iframe></div>`;
-
-                card.innerHTML = `
-                    <div class="relative">
-                        ${mediaHTML}
-                        <div class="absolute top-2 right-2 bg-red-600 text-white text-[8px] px-2 py-1 gaming-font rounded uppercase">Overený záznam</div>
-                    </div>
-                    <div class="p-5 flex justify-between items-center bg-zinc-950/80">
-                        <div class="flex flex-col">
-                            <span class="text-[9px] text-red-500 uppercase font-bold gaming-font italic tracking-widest">${data.sender}</span>
-                            <span class="text-[10px] text-gray-500 font-mono">${new Date(data.timestamp).toLocaleString('sk-SK')}</span>
-                        </div>
-                        <i class="fas fa-satellite text-green-500 text-xs animate-pulse"></i>
-                    </div>
-                `;
-                
-                grid.prepend(card);
-            });
-        }
-
-        window.onload = initApp;
+        window.onload = () => {
+            if (window.initCloudArchive) window.initCloudArchive();
+        };
     </script>
 </body>
 </html>
