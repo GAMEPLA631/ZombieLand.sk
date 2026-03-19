@@ -17,30 +17,43 @@
         const appId = typeof __app_id !== 'undefined' ? __app_id : 'zombieland-default';
         const initialToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
 
-        let db, auth;
+        let db = null, auth = null;
+        let isInitialized = false;
 
-        // Inicializácia služieb s ošetrením chýb
-        try {
-            const app = initializeApp(firebaseConfig);
-            db = getFirestore(app);
-            auth = getAuth(app);
-        } catch (e) {
-            console.error("Firebase init error:", e);
+        // Funkcia na inicializáciu Firebase
+        async function setupFirebase() {
+            try {
+                if (!isInitialized) {
+                    const app = initializeApp(firebaseConfig);
+                    db = getFirestore(app);
+                    auth = getAuth(app);
+                    isInitialized = true;
+                }
+                return { db, auth };
+            } catch (e) {
+                console.error("Firebase init error:", e);
+                return null;
+            }
         }
 
         // Globálna funkcia na ukladanie dát
         window.saveToCloud = async (type, content) => {
-            // Kontrola existencie auth objektu a prihláseného usera
-            if (!auth) {
-                throw new Error("Systém databázy nie je inicializovaný.");
+            // Ak ešte nie je init, skúsime ho teraz
+            if (!isInitialized) await setupFirebase();
+            
+            if (!auth || !db) {
+                throw new Error("Kritická chyba: Databázu sa nepodarilo spustiť.");
             }
             
             if (!auth.currentUser) {
-                // Skúsime vynútiť prihlásenie ak vypadlo
                 try {
-                    await signInAnonymously(auth);
+                    if (initialToken) {
+                        await signInWithCustomToken(auth, initialToken);
+                    } else {
+                        await signInAnonymously(auth);
+                    }
                 } catch(e) {
-                    throw new Error("Nepodarilo sa overiť identitu. Skontrolujte pripojenie.");
+                    throw new Error("Chyba pripojenia: Overenie identity zlyhalo.");
                 }
             }
 
@@ -69,6 +82,13 @@
         window.initCloudArchive = async () => {
             const statusDot = document.getElementById('statusDot');
             const statusText = document.getElementById('statusText');
+
+            const services = await setupFirebase();
+            if (!services) {
+                statusDot.className = 'text-red-500';
+                statusText.innerText = 'CHYBA KONFIGURÁCIE';
+                return;
+            }
 
             try {
                 // RULE 3: Auth FIRST - await completion
