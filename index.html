@@ -20,15 +20,21 @@
         let db = null, auth = null;
         let isInitialized = false;
 
-        // Funkcia na inicializáciu Firebase
+        // Funkcia na inicializáciu Firebase s opakovaním pri chybe
         async function setupFirebase() {
+            if (isInitialized && db && auth) return { db, auth };
+            
             try {
-                if (!isInitialized) {
-                    const app = initializeApp(firebaseConfig);
-                    db = getFirestore(app);
-                    auth = getAuth(app);
-                    isInitialized = true;
+                // Ak konfigurácia chýba, počkáme chvíľu (niekedy sa načítava asynchrónne v prostredí)
+                if (Object.keys(firebaseConfig).length === 0) {
+                    console.warn("Čakám na konfiguráciu Firebase...");
+                    await new Promise(r => setTimeout(r, 500));
                 }
+
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+                isInitialized = true;
                 return { db, auth };
             } catch (e) {
                 console.error("Firebase init error:", e);
@@ -38,13 +44,15 @@
 
         // Globálna funkcia na ukladanie dát
         window.saveToCloud = async (type, content) => {
-            // Ak ešte nie je init, skúsime ho teraz
-            if (!isInitialized) await setupFirebase();
+            const services = await setupFirebase();
             
-            if (!auth || !db) {
-                throw new Error("Kritická chyba: Databázu sa nepodarilo spustiť.");
+            if (!services || !services.auth || !services.db) {
+                throw new Error("Kritická chyba: Databázu sa nepodarilo spustiť. Skúste obnoviť stránku.");
             }
             
+            const { auth, db } = services;
+
+            // Uistíme sa, že sme prihlásení
             if (!auth.currentUser) {
                 try {
                     if (initialToken) {
@@ -52,13 +60,14 @@
                     } else {
                         await signInAnonymously(auth);
                     }
+                    // Krátka pauza na propagáciu auth stavu
+                    await new Promise(r => setTimeout(r, 500));
                 } catch(e) {
                     throw new Error("Chyba pripojenia: Overenie identity zlyhalo.");
                 }
             }
 
             try {
-                // RULE 1: Striktná cesta pre verejné dáta
                 const postsRef = collection(db, 'artifacts', appId, 'public', 'data', 'posts');
                 
                 await addDoc(postsRef, {
@@ -66,15 +75,15 @@
                     data: content,
                     timestamp: Date.now(),
                     sender: "ADMIN_GAMEPLA631",
-                    uid: auth.currentUser.uid
+                    uid: auth.currentUser ? auth.currentUser.uid : "anonymous"
                 });
                 console.log("Dáta úspešne uložené do cloudu.");
             } catch (e) {
                 console.error("Firestore Save Error:", e);
                 if (e.code === 'permission-denied') {
-                    throw new Error("Prístup odmietnutý. Databáza vás nepustila.");
+                    throw new Error("Prístup odmietnutý. Databáza nemá nastavené pravidlá.");
                 }
-                throw new Error("Chyba pri zápise do databázy.");
+                throw new Error("Chyba pri zápise do databázy: " + e.message);
             }
         };
 
@@ -90,8 +99,9 @@
                 return;
             }
 
+            const { auth } = services;
+
             try {
-                // RULE 3: Auth FIRST - await completion
                 if (initialToken) {
                     await signInWithCustomToken(auth, initialToken);
                 } else {
@@ -100,17 +110,17 @@
                 
                 onAuthStateChanged(auth, (user) => {
                     if (user) {
-                        statusDot.className = 'text-green-500';
+                        statusDot.className = 'text-green-500 text-[10px]';
                         statusText.innerText = 'CLOUD: PRIPOJENÝ';
                         startListening();
                     } else {
-                        statusDot.className = 'text-red-500';
+                        statusDot.className = 'text-red-500 text-[10px]';
                         statusText.innerText = 'ODPOJENÉ';
                     }
                 });
             } catch (error) {
                 console.error("Auth Error:", error);
-                statusDot.className = 'text-yellow-500';
+                statusDot.className = 'text-yellow-500 text-[10px]';
                 statusText.innerText = 'CHYBA OVERENIA';
             }
         };
@@ -118,10 +128,8 @@
         function startListening() {
             if (!db || !auth.currentUser) return;
 
-            // RULE 1: Striktná cesta
             const postsRef = collection(db, 'artifacts', appId, 'public', 'data', 'posts');
             
-            // RULE 2: Triedenie v pamäti kvôli indexom
             onSnapshot(postsRef, (snapshot) => {
                 const grid = document.getElementById('publicGrid');
                 const docs = [];
@@ -139,7 +147,7 @@
                     
                     let mediaHTML = "";
                     if (data.type === 'image') {
-                        mediaHTML = `<img src="${data.data}" class="w-full h-64 object-cover" alt="Záznam">`;
+                        mediaHTML = `<img src="${data.data}" class="w-full h-64 object-cover" alt="Záznam" onerror="this.src='https://via.placeholder.com/400x300?text=Chyba+obrazka'">`;
                     } else if (data.type === 'video') {
                         mediaHTML = `<div class="aspect-video w-full"><iframe src="${data.data}" class="w-full h-full" frameborder="0" allowfullscreen></iframe></div>`;
                     } else if (data.type === 'text') {
@@ -157,7 +165,7 @@
                         </div>
                         <div class="p-5 flex justify-between items-center bg-zinc-950/80">
                             <div class="flex flex-col">
-                                <span class="text-[9px] text-red-500 uppercase font-bold gaming-font italic tracking-widest">${data.sender}</span>
+                                <span class="text-[9px] text-red-500 uppercase font-bold gaming-font italic tracking-widest">${data.sender || 'Neznámy'}</span>
                                 <span class="text-[10px] text-gray-500 font-mono">${new Date(data.timestamp).toLocaleString('sk-SK')}</span>
                             </div>
                             <i class="fas fa-cloud text-blue-500 text-xs"></i>
@@ -166,7 +174,7 @@
                     grid.appendChild(card);
                 });
             }, (err) => {
-                console.error("Firestore Error:", err);
+                console.error("Firestore Listen Error:", err);
                 document.getElementById('statusText').innerText = 'CHYBA SYNCHRONIZÁCIE';
             });
         }
@@ -190,7 +198,7 @@
 <body>
 
     <div class="network-status gaming-font">
-        <span class="text-red-500" id="statusDot">●</span> <span id="statusText">Pripájanie ku cloudu...</span>
+        <span id="statusDot">●</span> <span id="statusText">Pripájanie ku cloudu...</span>
     </div>
 
     <nav class="fixed w-full z-50 bg-black/90 backdrop-blur-lg border-b border-white/5 px-6 py-4 flex justify-between items-center">
@@ -293,18 +301,19 @@
                 let content = "";
                 if (type === 'image') {
                     const file = document.getElementById('fileField').files[0];
-                    if (!file) throw new Error("Chýba súbor!");
+                    if (!file) throw new Error("Vyberte obrázok!");
                     
                     if (file.size > 800000) throw new Error("Obrázok je príliš veľký! (Max 800KB)");
 
-                    content = await new Promise(r => {
+                    content = await new Promise((resolve, reject) => {
                         const reader = new FileReader();
-                        reader.onload = e => r(e.target.result);
+                        reader.onload = e => resolve(e.target.result);
+                        reader.onerror = e => reject(new Error("Chyba pri čítaní súboru."));
                         reader.readAsDataURL(file);
                     });
                 } else if (type === 'video') {
                     const val = document.getElementById('urlField').value;
-                    if (!val) throw new Error("Chýba link!");
+                    if (!val) throw new Error("Zadajte YouTube link!");
                     content = val.includes('youtube.com') || val.includes('youtu.be') 
                         ? val.replace("watch?v=", "embed/") 
                         : val;
@@ -334,7 +343,10 @@
         }
 
         window.onload = () => {
-            if (window.initCloudArchive) window.initCloudArchive();
+            // Dáme prostrediu Canvas malú chvíľu na načítanie configu
+            setTimeout(() => {
+                if (window.initCloudArchive) window.initCloudArchive();
+            }, 100);
         };
     </script>
 </body>
