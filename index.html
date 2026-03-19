@@ -19,7 +19,7 @@
 
         let db, auth;
 
-        // Inicializácia služieb
+        // Inicializácia služieb s ošetrením chýb
         try {
             const app = initializeApp(firebaseConfig);
             db = getFirestore(app);
@@ -30,15 +30,22 @@
 
         // Globálna funkcia na ukladanie dát
         window.saveToCloud = async (type, content) => {
-            // RULE 3: Musí byť prihlásený
-            if (!auth || !auth.currentUser) {
-                console.error("Auth nie je pripravené.");
-                throw new Error("Ešte nie ste pripojený k sieti.");
+            // Kontrola existencie auth objektu a prihláseného usera
+            if (!auth) {
+                throw new Error("Systém databázy nie je inicializovaný.");
+            }
+            
+            if (!auth.currentUser) {
+                // Skúsime vynútiť prihlásenie ak vypadlo
+                try {
+                    await signInAnonymously(auth);
+                } catch(e) {
+                    throw new Error("Nepodarilo sa overiť identitu. Skontrolujte pripojenie.");
+                }
             }
 
             try {
                 // RULE 1: Striktná cesta pre verejné dáta
-                // Musí začínať /artifacts/{appId}/public/data/
                 const postsRef = collection(db, 'artifacts', appId, 'public', 'data', 'posts');
                 
                 await addDoc(postsRef, {
@@ -48,10 +55,13 @@
                     sender: "ADMIN_GAMEPLA631",
                     uid: auth.currentUser.uid
                 });
-                console.log("Dáta úspešne uložené.");
+                console.log("Dáta úspešne uložené do cloudu.");
             } catch (e) {
                 console.error("Firestore Save Error:", e);
-                throw e;
+                if (e.code === 'permission-denied') {
+                    throw new Error("Prístup odmietnutý. Databáza vás nepustila.");
+                }
+                throw new Error("Chyba pri zápise do databázy.");
             }
         };
 
@@ -61,7 +71,7 @@
             const statusText = document.getElementById('statusText');
 
             try {
-                // RULE 3: Auth FIRST
+                // RULE 3: Auth FIRST - await completion
                 if (initialToken) {
                     await signInWithCustomToken(auth, initialToken);
                 } else {
@@ -73,11 +83,15 @@
                         statusDot.className = 'text-green-500';
                         statusText.innerText = 'CLOUD: PRIPOJENÝ';
                         startListening();
+                    } else {
+                        statusDot.className = 'text-red-500';
+                        statusText.innerText = 'ODPOJENÉ';
                     }
                 });
             } catch (error) {
                 console.error("Auth Error:", error);
-                statusText.innerText = 'CHYBA AUTH';
+                statusDot.className = 'text-yellow-500';
+                statusText.innerText = 'CHYBA OVERENIA';
             }
         };
 
@@ -87,7 +101,7 @@
             // RULE 1: Striktná cesta
             const postsRef = collection(db, 'artifacts', appId, 'public', 'data', 'posts');
             
-            // RULE 2: Žiadne orderBy (vyžaduje indexy), triedime v pamäti
+            // RULE 2: Triedenie v pamäti kvôli indexom
             onSnapshot(postsRef, (snapshot) => {
                 const grid = document.getElementById('publicGrid');
                 const docs = [];
@@ -96,7 +110,6 @@
                     docs.push({ id: doc.id, ...doc.data() });
                 });
 
-                // Triedenie v JavaScript pamäti
                 docs.sort((a, b) => b.timestamp - a.timestamp);
 
                 grid.innerHTML = ""; 
@@ -104,9 +117,18 @@
                     const card = document.createElement('div');
                     card.className = "card-custom rounded-xl overflow-hidden flex flex-col group border-red-500/20";
                     
-                    let mediaHTML = data.type === 'image' 
-                        ? `<img src="${data.data}" class="w-full h-64 object-cover" alt="Záznam">`
-                        : `<div class="aspect-video w-full"><iframe src="${data.data}" class="w-full h-full" frameborder="0" allowfullscreen></iframe></div>`;
+                    let mediaHTML = "";
+                    if (data.type === 'image') {
+                        mediaHTML = `<img src="${data.data}" class="w-full h-64 object-cover" alt="Záznam">`;
+                    } else if (data.type === 'video') {
+                        mediaHTML = `<div class="aspect-video w-full"><iframe src="${data.data}" class="w-full h-full" frameborder="0" allowfullscreen></iframe></div>`;
+                    } else if (data.type === 'text') {
+                        mediaHTML = `
+                            <div class="w-full h-64 bg-zinc-900 p-6 flex items-center justify-center text-center overflow-y-auto">
+                                <p class="text-zinc-200 gaming-font text-sm leading-relaxed">${data.data}</p>
+                            </div>
+                        `;
+                    }
 
                     card.innerHTML = `
                         <div class="relative">
@@ -124,8 +146,8 @@
                     grid.appendChild(card);
                 });
             }, (err) => {
-                console.error("Firestore Permission Error:", err);
-                document.getElementById('statusText').innerText = 'CHYBA OPRÁVNENÍ (Skontroluj Rules)';
+                console.error("Firestore Error:", err);
+                document.getElementById('statusText').innerText = 'CHYBA SYNCHRONIZÁCIE';
             });
         }
     </script>
@@ -190,6 +212,7 @@
                     <select id="mediaType" class="input-style w-full p-4 rounded-lg appearance-none cursor-pointer">
                         <option value="image">Obrázok (Vizuálny dôkaz)</option>
                         <option value="video">YouTube (Video záznam)</option>
+                        <option value="text">Textová správa (Varovanie/Info)</option>
                     </select>
 
                     <div id="imageInput">
@@ -198,6 +221,10 @@
 
                     <div id="videoInput" class="hidden">
                         <input type="text" id="urlField" placeholder="YouTube Link..." class="input-style w-full p-4 rounded-lg">
+                    </div>
+
+                    <div id="textInput" class="hidden">
+                        <textarea id="textField" placeholder="Zadajte správu pre preživších..." class="input-style w-full p-4 rounded-lg h-32 resize-none"></textarea>
                     </div>
 
                     <button onclick="handleSave()" id="saveBtn" class="bg-green-600 hover:bg-green-700 text-black gaming-font py-5 rounded-lg font-bold uppercase text-sm tracking-widest">
@@ -218,7 +245,7 @@
     </section>
 
     <script>
-        const ADMIN_CODE = "admin123";
+        const ADMIN_CODE = "gamepla631704";
 
         function checkAdmin() {
             if (document.getElementById('adminPass').value === ADMIN_CODE) {
@@ -230,8 +257,10 @@
         }
 
         document.getElementById('mediaType').addEventListener('change', (e) => {
-            document.getElementById('imageInput').classList.toggle('hidden', e.target.value === 'video');
-            document.getElementById('videoInput').classList.toggle('hidden', e.target.value === 'image');
+            const val = e.target.value;
+            document.getElementById('imageInput').classList.toggle('hidden', val !== 'image');
+            document.getElementById('videoInput').classList.toggle('hidden', val !== 'video');
+            document.getElementById('textInput').classList.toggle('hidden', val !== 'text');
         });
 
         async function handleSave() {
@@ -246,7 +275,6 @@
                     const file = document.getElementById('fileField').files[0];
                     if (!file) throw new Error("Chýba súbor!");
                     
-                    // Kompresia/Kontrola veľkosti pre Firestore (limit 1MB)
                     if (file.size > 800000) throw new Error("Obrázok je príliš veľký! (Max 800KB)");
 
                     content = await new Promise(r => {
@@ -254,16 +282,26 @@
                         reader.onload = e => r(e.target.result);
                         reader.readAsDataURL(file);
                     });
-                } else {
+                } else if (type === 'video') {
                     const val = document.getElementById('urlField').value;
                     if (!val) throw new Error("Chýba link!");
                     content = val.includes('youtube.com') || val.includes('youtu.be') 
                         ? val.replace("watch?v=", "embed/") 
                         : val;
+                } else if (type === 'text') {
+                    const val = document.getElementById('textField').value;
+                    if (!val) throw new Error("Text nesmie byť prázdny!");
+                    content = val;
                 }
 
                 await window.saveToCloud(type, content);
                 btn.innerText = "HOTOVO!";
+                
+                // Vyčistenie polí
+                if(type === 'text') document.getElementById('textField').value = "";
+                if(type === 'video') document.getElementById('urlField').value = "";
+                if(type === 'image') document.getElementById('fileField').value = "";
+
                 setTimeout(() => {
                     btn.disabled = false;
                     btn.innerText = "ODOSLAŤ DO DATABÁZY";
