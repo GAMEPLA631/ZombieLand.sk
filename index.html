@@ -5,8 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ZombieLand | GAMEPLA631 Verejný Archív</title>
     <script src="https://cdn.tailwindcss.com"></script>
-    <!-- Gun.js pre decentralizovanú verejnú synchronizáciu -->
+    
+    <!-- Gun.js Core -->
     <script src="https://cdn.jsdelivr.net/npm/gun/gun.js"></script>
+    
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Creepster&family=Orbitron:wght@400;700&family=Inter:wght@300;400;700&display=swap');
@@ -68,18 +70,24 @@
         ::-webkit-scrollbar-thumb { background: #222; border-radius: 10px; }
         ::-webkit-scrollbar-thumb:hover { background: var(--zombie-green); }
 
-        .upload-loading {
-            animation: pulse-green 1.5s infinite;
-        }
-
-        @keyframes pulse-green {
-            0% { box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.4); }
-            70% { box-shadow: 0 0 0 10px rgba(74, 222, 128, 0); }
-            100% { box-shadow: 0 0 0 0 rgba(74, 222, 128, 0); }
+        .network-status {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            z-index: 100;
+            font-size: 10px;
+            background: rgba(0,0,0,0.8);
+            padding: 5px 10px;
+            border-radius: 4px;
+            border: 1px solid rgba(255,255,255,0.1);
         }
     </style>
 </head>
 <body>
+
+    <div class="network-status gaming-font" id="netStatus">
+        <span class="text-red-500" id="statusDot">●</span> <span id="statusText">Pripájanie k P2P sieti...</span>
+    </div>
 
     <!-- Navigácia -->
     <nav class="fixed w-full z-50 bg-black/90 backdrop-blur-lg border-b border-white/5 px-6 py-4 flex justify-between items-center">
@@ -100,14 +108,14 @@
         <div class="gaming-font text-green-500 text-xs mb-4 tracking-[0.6em] animate-pulse uppercase">Gamepla631 Verejná Sieť</div>
         <h1 class="zombie-font text-8xl md:text-9xl text-white mb-6 drop-shadow-[0_0_30px_rgba(0,0,0,1)] uppercase tracking-tighter">ZombieLand</h1>
         <p class="max-w-2xl text-gray-400 text-lg mb-10 gaming-font leading-relaxed">
-            P2P verejný archív. Všetky záznamy sú synchronizované v reálnom čase pre všetkých preživších.
+            P2P decentralizovaný archív. Záznamy sa ukladajú priamo vo vašom prehliadači a synchronizujú cez globálnu sieť.
         </p>
         <div class="flex gap-4">
-            <a href="#galeria" class="bg-white text-black gaming-font text-xs px-8 py-4 hover:bg-green-500 transition font-bold uppercase tracking-wider">Prezerať archív</a>
+            <a href="#galeria" class="bg-white text-black gaming-font text-xs px-8 py-4 hover:bg-green-500 transition font-bold uppercase tracking-wider">Vstúpiť do archívu</a>
         </div>
     </section>
 
-    <!-- Admin Gate / Upload (Prístupné len po overení) -->
+    <!-- Admin Gate / Upload -->
     <section id="admin-gate" class="py-24 px-6 border-t border-white/5 bg-[#080808]">
         <div class="max-w-3xl mx-auto">
             <div id="authArea" class="card-custom p-10 rounded-2xl text-center">
@@ -120,7 +128,6 @@
                 <p class="text-[10px] text-gray-600 mt-4 uppercase tracking-widest">Iba určený veliteľ môže zverejňovať záznamy</p>
             </div>
 
-            <!-- Skrytý formulár pre nahrávanie -->
             <div id="uploadArea" class="card-custom p-10 rounded-2xl hidden admin-lock relative">
                 <div class="absolute -top-3 left-6 bg-red-600 text-white text-[10px] px-3 py-1 gaming-font rounded uppercase">Admin Režim Aktívny</div>
                 <h2 class="gaming-font text-xl text-green-400 mb-8 flex items-center gap-3 uppercase tracking-tighter">
@@ -137,7 +144,7 @@
                     </div>
 
                     <div id="imageInput">
-                        <label class="block text-[10px] uppercase tracking-widest text-gray-500 mb-2 font-bold">Nahrať súbor (Ideálne pod 300kb)</label>
+                        <label class="block text-[10px] uppercase tracking-widest text-gray-500 mb-2 font-bold font-mono text-amber-500 uppercase">Pozor: Obrázky ukladajte len ak sú nevyhnutné. Veľké súbory spomaľujú sieť.</label>
                         <input type="file" id="fileField" accept="image/*" class="input-style w-full p-3 rounded-lg file:bg-red-600 file:border-none file:px-4 file:py-1 file:rounded-sm file:mr-4 file:text-white file:font-bold file:cursor-pointer file:uppercase file:text-[10px]">
                     </div>
 
@@ -155,48 +162,56 @@
         </div>
     </section>
 
-    <!-- Galéria (Verejná pre všetkých) -->
+    <!-- Galéria -->
     <section id="galeria" class="py-24 px-6 bg-[#030303]">
         <div class="max-w-7xl mx-auto">
             <div class="mb-16 border-l-4 border-green-500 pl-6">
                 <h2 class="zombie-font text-7xl text-white mb-2 uppercase tracking-tighter">Verejný Kanál</h2>
-                <p class="gaming-font text-gray-500 text-[10px] tracking-[0.4em] uppercase">Synchronizované cez globálnu sieť Gun.js</p>
+                <p class="gaming-font text-gray-500 text-[10px] tracking-[0.4em] uppercase">P2P Globálna synchronizácia</p>
             </div>
             
             <div id="publicGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-                <!-- Tu sa zobrazia príspevky od Admina -->
+                <!-- Obsah -->
             </div>
         </div>
     </section>
 
     <footer class="py-12 text-center border-t border-white/5 opacity-50 bg-black">
-        <p class="gaming-font text-[9px] tracking-[0.5em] text-gray-500 uppercase">GAMEPLA631 // DECENTRALIZED INFRASTRUCTURE</p>
+        <p class="gaming-font text-[9px] tracking-[0.5em] text-gray-500 uppercase">GAMEPLA631 // PERSISTENT P2P ARCHIVE</p>
     </footer>
 
     <script>
-        // --- ADMIN KONFIGURÁCIA ---
-        const ADMIN_CODE = "admin123"; // TU SI ZMEŇTE SVOJE HESLO
+        const ADMIN_CODE = "admin123";
 
         function checkAdmin() {
-            const pass = document.getElementById('adminPass').value;
-            if (pass === ADMIN_CODE) {
+            if (document.getElementById('adminPass').value === ADMIN_CODE) {
                 document.getElementById('authArea').classList.add('hidden');
                 document.getElementById('uploadArea').classList.remove('hidden');
             } else {
-                alert("Prístup zamietnutý. Nesprávny kód.");
+                alert("Prístup zamietnutý.");
             }
         }
 
-        // --- GUN.JS INICIALIZÁCIA ---
-        // Používame viacero relay uzlov pre stabilitu verejnej synchronizácie
-        const gun = Gun([
-            'https://gun-manhattan.herokuapp.com/gun',
-            'https://libros.herokuapp.com/gun',
-            'https://gun-us.herokuapp.com/gun'
-        ]);
+        // --- FIX PRE GUN.JS ---
+        // Odstránili sme problematické importy radix/store, ktoré spôsobovali chybu 'dare is not a function'
+        // Gun.js má v základe podporu pre localStorage, ak je spustený v prehliadači.
         
-        // Uzol pre vašu hru
-        const db = gun.get('gamepla631_zombieland_global_storage_v2');
+        const gun = Gun({
+            peers: [
+                'https://gun-manhattan.herokuapp.com/gun',
+                'https://relay.peer.ooo/gun',
+                'https://gun-us.herokuapp.com/gun'
+            ]
+        });
+        
+        // Unikátny kľúč pre databázu
+        const db = gun.get('gamepla631_zombieland_p2p_v7');
+
+        // Sledovanie stavu pripojenia
+        gun.on('hi', peer => {
+            document.getElementById('statusDot').className = 'text-green-500';
+            document.getElementById('statusText').innerText = 'ONLINE: PRIPOJENÝ K SIETI';
+        });
 
         const typeSelect = document.getElementById('mediaType');
         typeSelect.addEventListener('change', () => {
@@ -205,7 +220,6 @@
             document.getElementById('videoInput').classList.toggle('hidden', !isVid);
         });
 
-        // UKLADANIE (Len pre Admina)
         async function saveToGun() {
             const type = typeSelect.value;
             const btn = document.getElementById('saveBtn');
@@ -218,7 +232,7 @@
                     const file = document.getElementById('fileField').files[0];
                     if (!file) throw new Error("Vyber obrázok!");
                     
-                    // Kompresia a prevod na Base64
+                    // Obrázky v Gun.js musia byť menšie kvôli limitom P2P siete
                     content = await new Promise((resolve) => {
                         const reader = new FileReader();
                         reader.onload = (e) => resolve(e.target.result);
@@ -230,13 +244,13 @@
                     content = url.replace("watch?v=", "embed/").split("&")[0];
                 }
 
-                btn.innerText = "SYNCHRONIZUJEM...";
+                btn.innerText = "VYSIELAM DO SIETE...";
                 btn.disabled = true;
 
                 const timestamp = Date.now();
                 const entryId = 'log_' + timestamp;
                 
-                // Uloženie do verejného grafu
+                // Uloženie dát
                 db.get(entryId).put({
                     type: type,
                     data: content,
@@ -244,10 +258,9 @@
                     sender: "ADMIN_GAMEPLA631"
                 });
 
-                status.innerText = "Zverejnené v globálnom archíve.";
+                status.innerText = "Signál bol odoslaný do siete.";
                 btn.innerText = "Zverejniť pre všetkých";
                 btn.disabled = false;
-                
                 document.getElementById('urlField').value = "";
                 document.getElementById('fileField').value = null;
 
@@ -260,22 +273,20 @@
             }
         }
 
-        // NAČÍTANIE (Pre každého návštevníka)
         function initApp() {
             const grid = document.getElementById('publicGrid');
             const entries = {};
 
-            // Sledovanie globálnej databázy
+            // Načítanie a sledovanie zmien
             db.map().on((data, id) => {
-                if (!data || !data.data) return;
-                if (entries[id]) return;
+                if (!data || !data.data || entries[id]) return;
                 entries[id] = true;
 
                 const card = document.createElement('div');
                 card.className = "card-custom rounded-xl overflow-hidden flex flex-col group border-red-500/20";
                 
                 let mediaHTML = data.type === 'image' 
-                    ? `<img src="${data.data}" class="w-full h-64 object-cover">`
+                    ? `<img src="${data.data}" class="w-full h-64 object-cover" onerror="this.src='https://via.placeholder.com/400x300?text=Chyba+nacitania'">`
                     : `<div class="aspect-video w-full"><iframe src="${data.data}" class="w-full h-full" frameborder="0" allowfullscreen></iframe></div>`;
 
                 card.innerHTML = `
@@ -288,7 +299,7 @@
                             <span class="text-[9px] text-red-500 uppercase font-bold gaming-font italic tracking-widest">${data.sender}</span>
                             <span class="text-[10px] text-gray-500 font-mono">${new Date(data.timestamp).toLocaleString('sk-SK')}</span>
                         </div>
-                        <i class="fas fa-check-double text-green-500 text-xs"></i>
+                        <i class="fas fa-satellite text-green-500 text-xs animate-pulse"></i>
                     </div>
                 `;
                 
